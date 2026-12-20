@@ -1,4 +1,4 @@
-name: Build AR-Downloader (Windows)
+name: Build AR-Downloader (Rust / Windows)
 
 on:
   push:
@@ -14,55 +14,53 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
 
       - uses: actions/setup-node@v4
         with:
           node-version: "20"
 
-      - name: Install dependencies
-        run: |
-          python -m pip install --upgrade pip
-          pip install -r requirements.txt pyinstaller
+      - name: Run Rust unit tests
+        run: cargo test --workspace
 
-      - name: Run Python tests
-        run: python -m unittest discover -s tests -v
-
-      - name: Run extension tests
+      - name: Run browser extension checks
         run: |
           node --check extension/background.js
           node --check extension/content.js
           node --check extension/popup.js
           node extension/test/check.js
 
-      - name: Build AR-Downloader.exe
-        run: pyinstaller --onefile --windowed --name AR-Downloader main.py
+      - name: Build release binaries
+        run: cargo build --release --workspace
 
       - name: Build Windows Installer (Inno Setup)
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
           & $iscc installer\ar-downloader.iss
 
-      - name: Upload installer artifact
+      - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: AR-Downloader-Windows
+          name: AR-Downloader-Windows-Rust
           path: |
             dist/AR-Downloader-Setup.exe
-            dist/AR-Downloader.exe
+            target/release/ar-downloader.exe
+            target/release/ar-host.exe
 
       - name: Publish GitHub Release
         if: contains(github.event.head_commit.message, '[release]')
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-${{ github.run_number }}
-          name: AR-Downloader v1.0.0 (build ${{ github.run_number }})
+          tag_name: v1.0.0-rust-${{ github.run_number }}
+          name: AR-Downloader v1.0.0 (Rust build ${{ github.run_number }})
           files: |
             dist/AR-Downloader-Setup.exe
-            dist/AR-Downloader.exe
+            target/release/ar-downloader.exe
+            target/release/ar-host.exe

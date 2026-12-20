@@ -1,0 +1,15 @@
+[package]
+name = "ar-host"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "Native messaging host for AR-Downloader browser extensions"
+
+[[bin]]
+name = "ar-host"
+path = "src/main.rs"
+
+[dependencies]
+serde_json.workspace = true
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }

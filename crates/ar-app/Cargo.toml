@@ -1,0 +1,23 @@
+[package]
+name = "ar-app"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "AR-Downloader desktop application"
+
+[[bin]]
+name = "ar-downloader"
+path = "src/main.rs"
+
+[dependencies]
+ar-engine = { path = "../ar-engine" }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+eframe = "0.29"
+tiny_http = "0.12"
+rfd = "0.15"
+open = "5"
+chrono.workspace = true

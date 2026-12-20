@@ -1,47 +1,38 @@
-# AR-Downloader
+# AR-Downloader (Rust)
 
-مدير تحميلات لسطح المكتب مع إضافة متصفح (Chrome / Edge / Firefox)، تطوير **Ahmed Raafat**.
+مدير تحميلات لسطح المكتب مكتوب بالكامل بلغة **Rust** مع إضافة متصفح (Chrome / Edge / Firefox)، تطوير **Ahmed Raafat**.
+
+## هيكل المشروع
+```text
+├─ crates/ar-engine/   المحرك الأساسي (HTTP متعدد الاتصالات، الاستئناف، HLS، yt-dlp، Grabber، الجدولة، Checksum)
+├─ crates/ar-app/      تطبيق سطح المكتب (eframe/egui) + الخادم المحلي للتواصل مع الإضافة
+├─ crates/ar-host/     Native Messaging Host لإضافات المتصفح
+├─ extension/          إضافة Chrome / Edge / Firefox (Manifest V3)
+└─ installer/          ملف إعداد Inno Setup لـ Windows
+```
 
 ## المزايا
-- **تحميل متعدد الاتصالات**: تقسيم الملفات إلى عدة أجزاء متوازية (حتى 16 اتصالًا) باستخدام `Range` requests، مع الرجوع التلقائي لاتصال واحد إذا لم يدعم السيرفر التقسيم.
-- **الإيقاف والاستئناف**: حفظ حالة التحميل والأجزاء على القرص للاستئناف حتى بعد إغلاق البرنامج.
-- **إدارة قائمة الانتظار**: تحديد الحد الأقصى للتحميلات المتزامنة والتحكم في الإيقاف/الاستئناف/الحذف.
-- **تصنيف تلقائي للملفات**: تنظيم تلقائي داخل مجلدات (`Videos`, `Music`, `Documents`, `Archives`, `Programs`, `Other`).
-- **إضافة للمتصفح (Manifest V3)**:
-  - زر تحميل عائم فوق الفيديو يعرض الجودات المتاحة.
-  - **اسم ملف نظيف بدون أقواس الدقة** (مثل `Video Title.mp4` مباشرة بدلًا من `Video Title [1080p].mp4`).
-  - **عرض الحجم الفعلي فقط بجانب كل جودة** — لا يعرض أي أحجام تقريبية أو مُقدَّرة.
-- **دعم الفيديو عبر `yt-dlp` و`ffmpeg`**: عند توفرهما على الجهاز أو داخل مجلد `tools/`.
-- **تحديد السرعة**: حد اختياري للسرعة العامة (KB/s).
-- **مراقبة الحافظة**: خيار لإضافة الروابط المنسوخة بسهولة.
-- **واجهة ثنائية اللغة**: العربية والإنجليزية.
+- **تحميل متعدد الاتصالات** (حتى 32 اتصالًا) باستخدام `Range` requests مع Fallback تلقائي.
+- **الإيقاف والاستئناف** وحفظ حالة الأجزاء على القرص (`.part` + `.ardl.json`).
+- **قوائم الانتظار والجدولة** + إجراءات بعد الانتهاء (`Exit` / `Sleep` / `Shutdown`).
+- **تصنيف تلقائي للملفات** (`Videos`, `Music`, `Documents`, `Archives`, `Programs`, `Other`).
+- **دعم الفيديو والميديا**:
+  - استخراج الجودات وقوائم التشغيل والترجمات عبر `yt-dlp`.
+  - دمج الفيديو والصوت وقص مقاطع الفيديو عبر `ffmpeg`.
+  - **دعم `HLS / m3u8`** مدمج داخل المحرك.
+  - **تثبيت/تحديث `yt-dlp` تلقائيًا** من الإعدادات.
+- **تعديلات إضافة المتصفح الخاصة بك**:
+  - **اسم الملف نظيف بدون أقواس الدقة** (مثل `Video Title.mp4` مباشرة).
+  - **عرض الحجم الفعلي فقط بجانب كل جودة** — لا يعرض `filesize_approx` ولا أي أحجام تقريبية.
+- **أدوات إضافية**: `Grabber` لجمع روابط الصفحات، إضافة روابط متعددة دفعة واحدة، استيراد/تصدير القوائم، حد سرعة عام ولكل ملف، دعم البروكسي، وفحص بصمة `SHA-256`.
+- **Native Messaging Host** (`ar-host.exe`) للربط المباشر مع المتصفح.
 
-## التشغيل من الكود المصدري
+## البناء والاختبار
 ```bash
-pip install -r requirements.txt
-python main.py
+cargo test --workspace
+cargo build --release --workspace
 ```
-
-## تشغيل الاختبارات
-```bash
-python -m unittest discover -s tests -v
-node --check extension/background.js
-node --check extension/content.js
-node --check extension/popup.js
-node extension/test/check.js
-```
-
-## تثبيت إضافة المتصفح
-1. افتح `chrome://extensions` (أو `edge://extensions`).
-2. فعّل **Developer mode**.
-3. اضغط **Load unpacked** واختر مجلد `extension/`.
-
-## البناء والتثبيت (Windows Installer)
-يعمل workflow البناء في [build.yml](.github/workflows/build.yml) تلقائيًا عند كل push إلى `main` على GitHub Actions لبناء:
-- `AR-Downloader.exe` (باستخدام PyInstaller)
-- `AR-Downloader-Setup.exe` (باستخدام Inno Setup)
-
-وعند وضع `[release]` في رسالة الـ commit على `main` يتم نشر GitHub Release تلقائيًا بملف التثبيت.
+أو عبر **GitHub Actions** تلقائيًا عند كل push إلى `main` (يُبنى `AR-Downloader-Setup.exe` ويُنشر في Releases عند وجود `[release]` في رسالة الـ commit).
 
 ## الترخيص
 [MIT License](LICENSE) — © 2026 Ahmed Raafat.
