@@ -1,0 +1,34 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>AR-Downloader</title>
+    <style>
+      body { width: 260px; margin: 0; padding: 12px; font-family: "Segoe UI", system-ui, sans-serif; background: #f8fafc; color: #0f172a; }
+      h1 { font-size: 15px; margin: 0 0 8px; color: #1d4ed8; }
+      .status { font-size: 12px; padding: 6px 8px; border-radius: 6px; margin-bottom: 10px; background: #e2e8f0; }
+      .status.ok { background: #dcfce7; color: #166534; }
+      .status.err { background: #fee2e2; color: #991b1b; }
+      label { display: flex; align-items: center; justify-content: space-between; font-size: 12.5px; margin: 8px 0; }
+      input[type="number"] { width: 76px; padding: 3px 5px; }
+      button { width: 100%; padding: 7px; border: 0; border-radius: 6px; background: #1d4ed8; color: #fff; font-weight: 600; cursor: pointer; margin-top: 6px; }
+      button:hover { background: #1e40af; }
+      .foot { font-size: 11px; color: #64748b; margin-top: 8px; text-align: center; }
+    </style>
+  </head>
+  <body>
+    <h1>⬇ AR-Downloader</h1>
+    <div id="status" class="status">Checking app…</div>
+    <label>
+      <span>Show button on videos</span>
+      <input id="enabled" type="checkbox" checked />
+    </label>
+    <label>
+      <span>Local API port</span>
+      <input id="port" type="number" min="1024" max="65535" value="9724" />
+    </label>
+    <button id="save" type="button">Save</button>
+    <div class="foot">by Ahmed Raafat</div>
+    <script src="popup.js"></script>
+  </body>
+</html>

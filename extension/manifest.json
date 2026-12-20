@@ -1,0 +1,23 @@
+{
+  "manifest_version": 3,
+  "name": "AR-Downloader",
+  "version": "1.0.0",
+  "description": "Download manager extension by Ahmed Raafat. Clean filenames without quality tags and exact file sizes only.",
+  "permissions": ["storage", "tabs", "webRequest", "contextMenus"],
+  "host_permissions": ["<all_urls>"],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "AR-Downloader",
+    "default_popup": "popup.html"
+  },
+  "content_scripts": [
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle",
+      "all_frames": true
+    }
+  ]
+}
