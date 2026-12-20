@@ -23,6 +23,8 @@ pub enum DownloadKind {
     Http,
     Hls,
     Media,
+    Ftp,
+    Torrent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,9 +1,11 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod api;
+mod autostart;
 
 use ar_engine::{
-    fmt_duration, fmt_size, fmt_speed, grabber, tools, AppSettings, ClipRange, DownloadStatus, Manager, NewDownload,
+    fmt_duration, fmt_size, fmt_speed, grabber, selfupdate, tools, AppSettings, ClipRange, DownloadStatus, Manager,
+    NewDownload,
 };
 use eframe::egui;
 use std::sync::{Arc, Mutex};
@@ -420,6 +422,42 @@ impl eframe::App for ArApp {
                         });
                     }
 
+                    if ui.button("Check for Updates").clicked() {
+                        let client = self.mgr.client().clone();
+                        let status = Arc::clone(&self.status_msg);
+                        self.rt.spawn(async move {
+                            match selfupdate::check_for_updates(&client, env!("CARGO_PKG_VERSION")).await {
+                                Ok(info) if info.is_newer => {
+                                    if let Ok(mut s) = status.lock() {
+                                        *s = format!("New version available: {}", info.latest_tag);
+                                    }
+                                    let _ = open::that(&info.release_url);
+                                }
+                                Ok(info) => {
+                                    if let Ok(mut s) = status.lock() {
+                                        *s = format!("Up to date ({})", info.current_version);
+                                    }
+                                }
+                                Err(e) => {
+                                    if let Ok(mut s) = status.lock() {
+                                        *s = format!("Update check failed: {e}");
+                                    }
+                                }
+                            }
+                        });
+                    }
+
+                    if let Some(q) = self.settings_buf.queues.first_mut() {
+                        ui.separator();
+                        ui.checkbox(&mut q.schedule.enabled, "Enable queue schedule");
+                        ui.horizontal(|ui| {
+                            ui.label("Start (HH:MM):");
+                            ui.add(egui::TextEdit::singleline(&mut q.schedule.start_at).desired_width(60.0));
+                            ui.label("Stop (HH:MM):");
+                            ui.add(egui::TextEdit::singleline(&mut q.schedule.stop_at).desired_width(60.0));
+                        });
+                    }
+
                     ui.horizontal(|ui| {
                         if ui.button("Save").clicked() {
                             self.settings_buf.max_connections = self.settings_conns.trim().parse().unwrap_or(8).clamp(1, 32);
@@ -428,6 +466,7 @@ impl eframe::App for ArApp {
                             self.settings_buf.api_port = self.settings_port.trim().parse().unwrap_or(9724);
                             self.settings_buf.proxy_url = (!self.settings_proxy.trim().is_empty())
                                 .then(|| self.settings_proxy.trim().to_string());
+                            autostart::set_enabled(self.settings_buf.auto_start_windows);
                             let _ = self.mgr.update_settings(self.settings_buf.clone());
                             self.set_status("Settings saved.");
                             self.show_settings = false;

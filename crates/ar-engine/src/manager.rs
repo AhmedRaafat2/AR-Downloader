@@ -1,15 +1,18 @@
 //! Core download manager: multi-connection segmented HTTP, resume, HLS, A/V mux, queues, and persistence.
 
 use crate::filename::{category_for, filename_from_url, sanitize_filename, unique_path};
+use crate::ftp;
 use crate::hls;
 use crate::limiter::SpeedLimiter;
 use crate::model::{
     AppSettings, DownloadId, DownloadKind, DownloadRecord, DownloadStatus, EngineEvent, NewDownload, Segment,
 };
+use crate::scheduler;
 use crate::store;
+use crate::torrent;
 use crate::ytdlp;
 use anyhow::{anyhow, Result};
-use chrono::Utc;
+use chrono::{Timelike, Utc};
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue, ACCEPT_RANGES, CONTENT_DISPOSITION, CONTENT_LENGTH, CONTENT_RANGE, RANGE, REFERER, USER_AGENT};
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -59,7 +62,7 @@ impl Manager {
         }
 
         let (events, _) = broadcast::channel(128);
-        Arc::new(Self {
+        let mgr = Arc::new(Self {
             inner: Arc::new(Mutex::new(Inner {
                 settings,
                 entries,
@@ -68,7 +71,38 @@ impl Manager {
             rt,
             client,
             events,
-        })
+        });
+        mgr.spawn_scheduler();
+        mgr
+    }
+
+    fn spawn_scheduler(self: &Arc<Self>) {
+        let mgr = Arc::clone(self);
+        self.rt.spawn(async move {
+            let mut last_tick: Option<(u32, u32)> = None;
+            loop {
+                tokio::time::sleep(Duration::from_secs(30)).await;
+                let now = chrono::Local::now();
+                let hm = (now.hour(), now.minute());
+                if last_tick == Some(hm) {
+                    continue;
+                }
+                last_tick = Some(hm);
+                let settings = mgr.settings();
+                for q in settings.queues {
+                    if !q.schedule.enabled {
+                        continue;
+                    }
+                    if scheduler::parse_hhmm(&q.schedule.start_at) == Some(hm) {
+                        mgr.start_all();
+                    }
+                    if scheduler::parse_hhmm(&q.schedule.stop_at) == Some(hm) {
+                        mgr.pause_all();
+                        scheduler::run_after_done(q.schedule.after_done);
+                    }
+                }
+            }
+        });
     }
 
     pub fn client(&self) -> &reqwest::Client {
@@ -106,13 +140,16 @@ impl Manager {
 
     pub fn add(self: &Arc<Self>, req: NewDownload) -> Result<DownloadRecord> {
         let url = req.url.trim().to_string();
-        if !url.starts_with("http://") && !url.starts_with("https://") {
-            return Err(anyhow!("Only http/https URLs are supported"));
+        let low = url.to_ascii_lowercase();
+        let is_torrent = torrent::is_magnet_or_torrent(&url);
+        if !low.starts_with("http://") && !low.starts_with("https://") && !low.starts_with("ftp://") && !is_torrent {
+            return Err(anyhow!("Only http/https/ftp/magnet URLs are supported"));
         }
 
         let settings = self.settings();
         let filename = match req.filename.as_deref() {
             Some(name) if !name.trim().is_empty() => sanitize_filename(name),
+            _ if is_torrent => "torrent_download".into(),
             _ => filename_from_url(&url, None),
         };
         let mut save_dir = req.save_dir.clone().unwrap_or_else(|| settings.download_dir.clone());
@@ -121,7 +158,11 @@ impl Manager {
         }
         std::fs::create_dir_all(&save_dir)?;
 
-        let kind = if url.to_ascii_lowercase().contains(".m3u8") {
+        let kind = if is_torrent {
+            DownloadKind::Torrent
+        } else if low.starts_with("ftp://") {
+            DownloadKind::Ftp
+        } else if low.contains(".m3u8") {
             DownloadKind::Hls
         } else if req.audio_url.is_some() || req.clip.is_some() {
             DownloadKind::Media
@@ -330,6 +371,13 @@ impl Manager {
         };
 
         let result = match rec.kind {
+            DownloadKind::Ftp => {
+                let out_path = unique_path(&rec.save_dir, &rec.filename);
+                ftp::download_ftp(&rec.url, &out_path).await.map(|bytes| (out_path, bytes))
+            }
+            DownloadKind::Torrent => torrent::download_with_aria2c(&rec.url, &rec.save_dir)
+                .await
+                .map(|()| (rec.save_dir.clone(), 0)),
             DownloadKind::Hls => {
                 let out_path = unique_path(&rec.save_dir, &rec.filename);
                 hls::download_hls_stream(&self.client, &rec.url, &out_path, &cancel)
