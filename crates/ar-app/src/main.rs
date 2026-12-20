@@ -2,13 +2,15 @@
 
 mod api;
 mod autostart;
+mod nativehost;
 
 use ar_engine::{
     fmt_duration, fmt_size, fmt_speed, grabber, selfupdate, tools, AppSettings, ClipRange, DownloadStatus, Manager,
-    NewDownload,
+    NewDownload, QueueDef, Schedule,
 };
 use eframe::egui;
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 use tokio::runtime::Runtime;
 
 struct ArApp {
@@ -16,6 +18,10 @@ struct ArApp {
     rt: Arc<Runtime>,
     api_ok: bool,
     status_msg: Arc<Mutex<String>>,
+
+    // Clipboard watcher
+    last_clip: String,
+    last_clip_check: Instant,
 
     // Dialog states
     show_add: bool,
@@ -39,6 +45,7 @@ struct ArApp {
     settings_limit: String,
     settings_port: String,
     settings_proxy: String,
+    new_queue_name: String,
 }
 
 impl ArApp {
@@ -55,6 +62,8 @@ impl ArApp {
             rt,
             api_ok,
             status_msg: Arc::new(Mutex::new(String::new())),
+            last_clip: String::new(),
+            last_clip_check: Instant::now(),
             show_add: false,
             add_url: String::new(),
             add_name: String::new(),
@@ -67,6 +76,31 @@ impl ArApp {
             grab_url: String::new(),
             grab_results: Arc::new(Mutex::new(Vec::new())),
             show_settings: false,
+            new_queue_name: String::new(),
+        }
+    }
+
+    fn poll_clipboard(&mut self) {
+        if !self.mgr.settings().watch_clipboard || self.last_clip_check.elapsed() < Duration::from_millis(1200) {
+            return;
+        }
+        self.last_clip_check = Instant::now();
+        let Ok(mut cb) = arboard::Clipboard::new() else { return };
+        let Ok(text) = cb.get_text() else { return };
+        let trimmed = text.trim();
+        if trimmed.is_empty() || trimmed == self.last_clip {
+            return;
+        }
+        self.last_clip = trimmed.to_string();
+        let low = trimmed.to_ascii_lowercase();
+        let clean = low.split('?').next().unwrap_or(&low);
+        let matches_ext = [".zip", ".rar", ".7z", ".exe", ".msi", ".mp4", ".mkv", ".pdf", ".mp3", ".iso", ".torrent"]
+            .iter()
+            .any(|ext| clean.ends_with(ext));
+        if (low.starts_with("http://") || low.starts_with("https://") || low.starts_with("magnet:?")) && matches_ext {
+            self.add_url = trimmed.to_string();
+            self.show_add = true;
+            self.set_status("Detected downloadable link from clipboard.");
         }
     }
 
@@ -79,6 +113,7 @@ impl ArApp {
 
 impl eframe::App for ArApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.poll_clipboard();
         ctx.request_repaint_after(std::time::Duration::from_millis(350));
 
         egui::TopBottomPanel::top("toolbar").show(ctx, |ui| {
@@ -403,24 +438,50 @@ impl eframe::App for ArApp {
                     ui.checkbox(&mut self.settings_buf.watch_clipboard, "Watch clipboard for links");
                     ui.checkbox(&mut self.settings_buf.auto_start_windows, "Start with Windows");
 
-                    if ui.button("Install / Update yt-dlp").clicked() {
-                        let client = self.mgr.client().clone();
-                        let status = Arc::clone(&self.status_msg);
-                        self.rt.spawn(async move {
-                            match tools::download_ytdlp(&client).await {
-                                Ok(p) => {
-                                    if let Ok(mut s) = status.lock() {
-                                        *s = format!("yt-dlp saved to {}", p.display());
+                    ui.horizontal(|ui| {
+                        if ui.button("Install / Update yt-dlp").clicked() {
+                            let client = self.mgr.client().clone();
+                            let status = Arc::clone(&self.status_msg);
+                            self.rt.spawn(async move {
+                                match tools::download_ytdlp(&client).await {
+                                    Ok(p) => {
+                                        if let Ok(mut s) = status.lock() {
+                                            *s = format!("yt-dlp saved to {}", p.display());
+                                        }
+                                    }
+                                    Err(e) => {
+                                        if let Ok(mut s) = status.lock() {
+                                            *s = format!("yt-dlp download failed: {e}");
+                                        }
                                     }
                                 }
-                                Err(e) => {
-                                    if let Ok(mut s) = status.lock() {
-                                        *s = format!("yt-dlp download failed: {e}");
+                            });
+                        }
+                        if ui.button("Install / Update ffmpeg").clicked() {
+                            let client = self.mgr.client().clone();
+                            let status = Arc::clone(&self.status_msg);
+                            self.rt.spawn(async move {
+                                match tools::download_ffmpeg(&client).await {
+                                    Ok(p) => {
+                                        if let Ok(mut s) = status.lock() {
+                                            *s = format!("ffmpeg saved to {}", p.display());
+                                        }
+                                    }
+                                    Err(e) => {
+                                        if let Ok(mut s) = status.lock() {
+                                            *s = format!("ffmpeg download failed: {e}");
+                                        }
                                     }
                                 }
+                            });
+                        }
+                        if ui.button("Register Native Host").clicked() {
+                            match nativehost::register_native_host() {
+                                Ok(()) => self.set_status("Registered native messaging host."),
+                                Err(e) => self.set_status(format!("Native host error: {e}")),
                             }
-                        });
-                    }
+                        }
+                    });
 
                     if ui.button("Check for Updates").clicked() {
                         let client = self.mgr.client().clone();
@@ -447,16 +508,31 @@ impl eframe::App for ArApp {
                         });
                     }
 
-                    if let Some(q) = self.settings_buf.queues.first_mut() {
-                        ui.separator();
-                        ui.checkbox(&mut q.schedule.enabled, "Enable queue schedule");
+                    ui.separator();
+                    ui.strong("Queues & Schedules");
+                    for q in &mut self.settings_buf.queues {
                         ui.horizontal(|ui| {
-                            ui.label("Start (HH:MM):");
-                            ui.add(egui::TextEdit::singleline(&mut q.schedule.start_at).desired_width(60.0));
-                            ui.label("Stop (HH:MM):");
-                            ui.add(egui::TextEdit::singleline(&mut q.schedule.stop_at).desired_width(60.0));
+                            ui.checkbox(&mut q.schedule.enabled, &q.name);
+                            ui.label("Start:");
+                            ui.add(egui::TextEdit::singleline(&mut q.schedule.start_at).desired_width(52.0));
+                            ui.label("Stop:");
+                            ui.add(egui::TextEdit::singleline(&mut q.schedule.stop_at).desired_width(52.0));
                         });
                     }
+                    ui.horizontal(|ui| {
+                        ui.add(egui::TextEdit::singleline(&mut self.new_queue_name).desired_width(120.0));
+                        if ui.button("Add Queue").clicked() {
+                            let name = self.new_queue_name.trim().to_string();
+                            if !name.is_empty() && !self.settings_buf.queues.iter().any(|q| q.name == name) {
+                                self.settings_buf.queues.push(QueueDef {
+                                    name,
+                                    max_concurrent: 2,
+                                    schedule: Schedule::default(),
+                                });
+                                self.new_queue_name.clear();
+                            }
+                        }
+                    });
 
                     ui.horizontal(|ui| {
                         if ui.button("Save").clicked() {

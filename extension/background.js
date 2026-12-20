@@ -144,6 +144,24 @@ if (typeof chrome !== "undefined" && chrome.runtime) {
       return true;
     }
 
+    if (msg.type === "ardl-playlist") {
+      apiRequest("/playlist", "POST", { url: msg.url })
+        .then((data) => sendResponse(data))
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+    }
+
+    if (msg.type === "ardl-subtitles") {
+      apiRequest("/subtitles", "POST", {
+        url: msg.url,
+        lang: msg.lang || "en",
+        format: msg.format || "srt",
+      })
+        .then((data) => sendResponse(data))
+        .catch((err) => sendResponse({ ok: false, error: err.message }));
+      return true;
+    }
+
     if (msg.type === "ardl-download") {
       const fileName = buildFileName(msg.title, msg.ext);
       apiRequest("/add", "POST", {
@@ -151,6 +169,7 @@ if (typeof chrome !== "undefined" && chrome.runtime) {
         audioUrl: msg.audioUrl || "",
         fileName,
         referrer: msg.referrer || (sender.tab ? sender.tab.url : ""),
+        clip: msg.clip || null,
       })
         .then((data) => sendResponse({ ok: true, fileName, ...data }))
         .catch((err) => sendResponse({ ok: false, error: err.message }));

@@ -1,9 +1,18 @@
 name: Build AR-Downloader (Rust / Windows)
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
+    inputs:
+      publish_release:
+        description: "Publish a GitHub Release with Setup & Portable files?"
+        required: false
+        type: boolean
+        default: false
+      release_tag:
+        description: "Release tag (e.g. v1.0.1) — leave empty to auto-generate"
+        required: false
+        type: string
+        default: ""
 
 permissions:
   contents: write
@@ -35,32 +44,36 @@ jobs:
       - name: Build release binaries
         run: cargo build --release --workspace
 
-      - name: Build Windows Installer (Inno Setup)
+      - name: Prepare clearly named files & build Installer
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\ar-downloader.exe dist\AR-Downloader-Portable.exe -Force
+          Copy-Item target\release\ar-host.exe dist\ar-host.exe -Force
           $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
           if (-not (Test-Path $iscc)) {
             choco install innosetup -y --no-progress
           }
           & $iscc installer\ar-downloader.iss
 
-      - name: Upload artifacts
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: AR-Downloader-Windows-Rust
           path: |
             dist/AR-Downloader-Setup.exe
-            target/release/ar-downloader.exe
-            target/release/ar-host.exe
+            dist/AR-Downloader-Portable.exe
+            dist/ar-host.exe
 
-      - name: Publish GitHub Release
-        if: contains(github.event.head_commit.message, '[release]')
+      - name: Publish GitHub Release (manual choice)
+        if: inputs.publish_release == true
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: v1.0.0-rust-${{ github.run_number }}
-          name: AR-Downloader v1.0.0 (Rust build ${{ github.run_number }})
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || format('v1.0.0-{0}', github.run_number) }}
+          name: AR-Downloader (${{ inputs.release_tag != '' && inputs.release_tag || format('build {0}', github.run_number) }})
+          body: |
+            - **AR-Downloader-Setup.exe** — ملف التثبيت الكامل (يثبّت البرنامج ويضيف الاختصارات ومجلد إضافة المتصفح).
+            - **AR-Downloader-Portable.exe** — نسخة محمولة تعمل مباشرة بدون تثبيت.
           files: |
             dist/AR-Downloader-Setup.exe
-            target/release/ar-downloader.exe
-            target/release/ar-host.exe
+            dist/AR-Downloader-Portable.exe

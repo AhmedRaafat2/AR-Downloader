@@ -28,8 +28,8 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
-Source: "..\target\release\ar-downloader.exe"; DestDir: "{app}"; Flags: ignoreversion
-Source: "..\target\release\ar-host.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\AR-Downloader-Portable.exe"; DestDir: "{app}"; DestName: "ar-downloader.exe"; Flags: ignoreversion
+Source: "..\dist\ar-host.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "..\extension\*"; DestDir: "{app}\extension"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]

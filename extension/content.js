@@ -12,7 +12,12 @@
   let activeVideo = null;
   let menuOpen = false;
   let resolvedOptions = null;
+  let resolvedSubtitles = [];
   let resolvedTitle = "";
+  let activeTab = "video"; // "video" | "subs" | "clip"
+  let clipStart = 0;
+  let clipEnd = 30;
+  let clipExact = false;
   let statusNote = "";
   let resolving = false;
 
@@ -73,6 +78,13 @@
         .size { margin-left: auto; font-weight: 700; color: #1d4ed8; white-space: nowrap; font-size: 11.5px; }
         .note { padding: 9px 10px; font-size: 12px; color: #334155; }
         .note.err { color: #b91c1c; }
+        .tabs { display: flex; border-bottom: 1px solid #e2e8f0; background: #f8fafc; }
+        .tab { flex: 1; text-align: center; padding: 6px 4px; font-size: 11px; font-weight: 600; cursor: pointer; color: #475569; border-bottom: 2px solid transparent; }
+        .tab.on { color: #1d4ed8; border-bottom-color: #1d4ed8; background: #fff; }
+        .panel { padding: 9px 10px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; }
+        .panel input[type="number"], .panel select { padding: 4px 6px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 12px; }
+        .go { background: #1d4ed8; color: #fff; border: 0; border-radius: 5px; padding: 6px 8px; font-weight: 600; cursor: pointer; }
+        .go:hover { background: #1e40af; }
       `,
     });
 
@@ -92,6 +104,7 @@
           resolving = false;
           if (!chrome.runtime.lastError && res && res.ok && Array.isArray(res.options) && res.options.length) {
             resolvedOptions = res.options;
+            resolvedSubtitles = Array.isArray(res.subtitles) ? res.subtitles : [];
             resolvedTitle = res.title || document.title;
             statusNote = "";
           } else {
@@ -124,9 +137,95 @@
     const list = currentList();
     menu.append(makeEl("div", { class: "head", text: resolvedTitle || document.title || "Video" }));
 
+    const tabsBar = makeEl("div", { class: "tabs" });
+    const addTab = (key, label) => {
+      const t = makeEl("div", { class: `tab${activeTab === key ? " on" : ""}`, text: label });
+      t.addEventListener("click", (e) => {
+        e.stopPropagation();
+        activeTab = key;
+        renderMenu();
+      });
+      tabsBar.append(t);
+    };
+    addTab("video", "Video");
+    if (resolvedSubtitles.length) addTab("subs", "Subtitles");
+    if (list.length) addTab("clip", "Clip");
+    menu.append(tabsBar);
+
     if (statusNote) {
       menu.append(makeEl("div", { class: "note", text: statusNote }));
-      if (!list.length) return;
+      if (!list.length && activeTab === "video") return;
+    }
+
+    if (activeTab === "subs") {
+      const panel = makeEl("div", { class: "panel" });
+      const langSel = makeEl("select");
+      for (const s of resolvedSubtitles) {
+        langSel.append(makeEl("option", { value: s.code, text: `${s.name}${s.auto ? " (auto)" : ""}` }));
+      }
+      const fmtSel = makeEl("select", {}, makeEl("option", { value: "srt", text: "SRT" }), makeEl("option", { value: "vtt", text: "VTT" }));
+      const goBtn = makeEl("button", { class: "go", type: "button", text: "Download Subtitles" });
+      goBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        chrome.runtime.sendMessage(
+          { type: "ardl-subtitles", url: location.href, lang: langSel.value, format: fmtSel.value },
+          (res) => {
+            statusNote = !chrome.runtime.lastError && res && res.ok ? "Subtitles saved." : `Error: ${(res && res.error) || "failed"}`;
+            renderMenu();
+          }
+        );
+      });
+      panel.append(langSel, fmtSel, goBtn);
+      menu.append(panel);
+      return;
+    }
+
+    if (activeTab === "clip") {
+      const panel = makeEl("div", { class: "panel" });
+      const startIn = makeEl("input", { type: "number", min: "0", value: String(clipStart), placeholder: "Start (sec)" });
+      const endIn = makeEl("input", { type: "number", min: "1", value: String(clipEnd), placeholder: "End (sec)" });
+      const exactChk = makeEl("input", { type: "checkbox" });
+      exactChk.checked = clipExact;
+      startIn.addEventListener("change", () => (clipStart = Number(startIn.value) || 0));
+      endIn.addEventListener("change", () => (clipEnd = Number(endIn.value) || 30));
+      exactChk.addEventListener("change", () => (clipExact = exactChk.checked));
+      const exactRow = makeEl("label", { style: "display:flex;gap:6px;align-items:center;" }, exactChk, makeEl("span", { text: "Exact cut (re-encode)" }));
+      const goBtn = makeEl("button", { class: "go", type: "button", text: "Download Clip" });
+      goBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const first = list[0];
+        if (!first) return;
+        chrome.runtime.sendMessage(
+          {
+            type: "ardl-download",
+            url: first.videoUrl || first.url,
+            audioUrl: first.audioUrl || "",
+            title: first.title || resolvedTitle || document.title,
+            ext: first.ext || "mp4",
+            referrer: location.href,
+            clip: { start: Number(startIn.value) || 0, end: Number(endIn.value) || 30, exact: exactChk.checked },
+          },
+          (res) => {
+            statusNote = !chrome.runtime.lastError && res && res.ok ? `Sent clip: ${res.fileName}` : `Error: ${(res && res.error) || "failed"}`;
+            renderMenu();
+          }
+        );
+      });
+      panel.append(makeEl("span", { text: "From / To (seconds):" }), startIn, endIn, exactRow, goBtn);
+      menu.append(panel);
+      return;
+    }
+
+    if (/[?&]list=/.test(location.search)) {
+      const plBtn = makeEl("div", { class: "row" }, makeEl("span", { class: "label", text: "📑 Load Playlist" }));
+      plBtn.addEventListener("click", (e) => {
+        e.stopPropagation();
+        chrome.runtime.sendMessage({ type: "ardl-playlist", url: location.href }, (res) => {
+          statusNote = !chrome.runtime.lastError && res && res.ok ? `Playlist found: ${(res.entries || []).length} videos.` : `Error: ${(res && res.error) || "failed"}`;
+          renderMenu();
+        });
+      });
+      menu.append(plBtn);
     }
 
     if (!list.length) {

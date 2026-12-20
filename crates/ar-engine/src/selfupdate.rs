@@ -32,3 +32,23 @@ pub async fn check_for_updates(client: &reqwest::Client, current_version: &str) 
         is_newer,
     })
 }
+
+/// Download an update asset and verify its SHA-256 digest before accepting it.
+pub async fn download_and_verify(
+    client: &reqwest::Client,
+    asset_url: &str,
+    expected_sha256: &str,
+    dest: &std::path::Path,
+) -> Result<()> {
+    let resp = client.get(asset_url).send().await?.error_for_status()?;
+    let bytes = resp.bytes().await?;
+    tokio::fs::write(dest, &bytes).await?;
+    if !expected_sha256.trim().is_empty() {
+        let ok = crate::checksum::verify_sha256(dest, expected_sha256)?;
+        if !ok {
+            let _ = tokio::fs::remove_file(dest).await;
+            return Err(anyhow::anyhow!("SHA-256 verification failed for downloaded update"));
+        }
+    }
+    Ok(())
+}
